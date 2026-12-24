@@ -1,0 +1,205 @@
+x-source: &source
+  context: https://github.com/OraCache/petruekhin-vibe.git#61b6ef76b7fa1c2f4716afbc8e38c7492298c58c
+  dockerfile: Dockerfile.images
+
+x-app: &app
+  image: ghcr.io/oracache/oracache:${ORACACHE_TAG:-sha-61b6ef76b7fa1c2f4716afbc8e38c7492298c58c}
+  pull_policy: never
+
+x-gateway: &gateway
+  <<: *app
+  depends_on: [cp-api]
+  entrypoint:
+    - /api-gateway
+    - --cp-addr=cp-api:28081
+    - --listen=0.0.0.0:28080
+    - --status-listen=0.0.0.0:9466
+    - --poll-interval=1s
+
+x-a-s0: &a-s0
+  <<: *app
+  depends_on: [cp-api]
+  entrypoint:
+    - /storage-node
+    - --cp-addr=cp-api:28081
+    - --heartbeat-interval=1s
+    - --grpc-listen=0.0.0.0:28091
+    - --raft-listen=0.0.0.0:28191
+    - --max-bytes=${ORACACHE_MAX_BYTES:-1073741824}
+    - --region=region-a
+    - --shard-id=0
+    - --group-id=region-a/shard-0/replication-1
+    - --peer=1,a-1,a-1:28091,http://a-1:28191/raft
+    - --peer=2,a-2,a-2:28091,http://a-2:28191/raft
+    - --peer=3,a-3,a-3:28091,http://a-3:28191/raft
+    - --replication-target-region=region-b
+
+x-b-s0: &b-s0
+  <<: *app
+  depends_on: [cp-api]
+  entrypoint:
+    - /storage-node
+    - --cp-addr=cp-api:28081
+    - --heartbeat-interval=1s
+    - --grpc-listen=0.0.0.0:28091
+    - --raft-listen=0.0.0.0:28191
+    - --max-bytes=${ORACACHE_MAX_BYTES:-1073741824}
+    - --region=region-b
+    - --shard-id=0
+    - --group-id=region-b/shard-0/replication-1
+    - --peer=1,b-1,b-1:28091,http://b-1:28191/raft
+    - --peer=2,b-2,b-2:28091,http://b-2:28191/raft
+    - --peer=3,b-3,b-3:28091,http://b-3:28191/raft
+    - --replication-source-region=region-a
+    - --replication-source-group=region-a/shard-0/replication-1
+
+x-a-s1: &a-s1
+  <<: *app
+  depends_on: [cp-api]
+  entrypoint:
+    - /storage-node
+    - --cp-addr=cp-api:28081
+    - --heartbeat-interval=1s
+    - --grpc-listen=0.0.0.0:28091
+    - --raft-listen=0.0.0.0:28191
+    - --max-bytes=${ORACACHE_MAX_BYTES:-1073741824}
+    - --region=region-a
+    - --shard-id=1
+    - --group-id=region-a/shard-1/replication-1
+    - --peer=1,a-s1-1,a-s1-1:28091,http://a-s1-1:28191/raft
+    - --peer=2,a-s1-2,a-s1-2:28091,http://a-s1-2:28191/raft
+    - --peer=3,a-s1-3,a-s1-3:28091,http://a-s1-3:28191/raft
+    - --replication-target-region=region-b
+
+x-b-s1: &b-s1
+  <<: *app
+  depends_on: [cp-api]
+  entrypoint:
+    - /storage-node
+    - --cp-addr=cp-api:28081
+    - --heartbeat-interval=1s
+    - --grpc-listen=0.0.0.0:28091
+    - --raft-listen=0.0.0.0:28191
+    - --max-bytes=${ORACACHE_MAX_BYTES:-1073741824}
+    - --region=region-b
+    - --shard-id=1
+    - --group-id=region-b/shard-1/replication-1
+    - --peer=1,b-s1-1,b-s1-1:28091,http://b-s1-1:28191/raft
+    - --peer=2,b-s1-2,b-s1-2:28091,http://b-s1-2:28191/raft
+    - --peer=3,b-s1-3,b-s1-3:28091,http://b-s1-3:28191/raft
+    - --replication-source-region=region-a
+    - --replication-source-group=region-a/shard-1/replication-1
+
+services:
+  cp-api:
+    <<: *app
+    build:
+      <<: *source
+      target: oracache
+    entrypoint: [/cp-api]
+    command: [--config=/topology.json, "--listen=0.0.0.0:28081", "--metrics-listen=0.0.0.0:9464"]
+    volumes:
+      - ./config/topology.json:/topology.json:ro
+
+  api-gateway:
+    <<: *gateway
+    command: [--region=region-a, --node-id=gw-a]
+  api-gateway-b:
+    <<: *gateway
+    command: [--region=region-b, --node-id=gw-b]
+
+  a-1:
+    <<: *a-s0
+    command: [--node-id=a-1, --peer-id=1]
+  a-2:
+    <<: *a-s0
+    command: [--node-id=a-2, --peer-id=2]
+  a-3:
+    <<: *a-s0
+    command: [--node-id=a-3, --peer-id=3]
+
+  b-1:
+    <<: *b-s0
+    command: [--node-id=b-1, --peer-id=1]
+  b-2:
+    <<: *b-s0
+    command: [--node-id=b-2, --peer-id=2]
+  b-3:
+    <<: *b-s0
+    command: [--node-id=b-3, --peer-id=3]
+
+  a-s1-1:
+    <<: *a-s1
+    command: [--node-id=a-s1-1, --peer-id=1]
+  a-s1-2:
+    <<: *a-s1
+    command: [--node-id=a-s1-2, --peer-id=2]
+  a-s1-3:
+    <<: *a-s1
+    command: [--node-id=a-s1-3, --peer-id=3]
+
+  b-s1-1:
+    <<: *b-s1
+    command: [--node-id=b-s1-1, --peer-id=1]
+  b-s1-2:
+    <<: *b-s1
+    command: [--node-id=b-s1-2, --peer-id=2]
+  b-s1-3:
+    <<: *b-s1
+    command: [--node-id=b-s1-3, --peer-id=3]
+
+  oractl:
+    image: ghcr.io/oracache/oractl:${ORACACHE_TAG:-sha-61b6ef76b7fa1c2f4716afbc8e38c7492298c58c}
+    pull_policy: never
+    build:
+      <<: *source
+      target: oractl
+    depends_on: [api-gateway, api-gateway-b]
+    environment:
+      ORACACHE_ENDPOINT: ${ORACACHE_ENDPOINT:-api-gateway:28080}
+      REGION_A: api-gateway:28080
+      REGION_B: api-gateway-b:28080
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -qO- http://api-gateway:9466/routes |
+          jq -e '[.write_routes["0", "1"].Region] == ["region-a", "region-a"]' &&
+          wget -qO- http://api-gateway-b:9466/routes |
+          jq -e '[.read_routes["0", "1"].Region] == ["region-b", "region-b"]'
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  loadgen:
+    image: ghcr.io/oracache/loadgen:${ORACACHE_TAG:-sha-61b6ef76b7fa1c2f4716afbc8e38c7492298c58c}
+    pull_policy: never
+    build:
+      <<: *source
+      target: loadgen
+    depends_on:
+      oractl:
+        condition: service_healthy
+    restart: unless-stopped
+    command:
+      - -gateway=${LOAD_GATEWAY:-api-gateway:28080}
+      - -keys=${LOAD_KEYS:-256}
+      - -read-rps=${LOAD_READ_RPS:-1000},${LOAD_READ_RPS:-1000},${LOAD_READ_RPS:-1000}
+      - -step=${LOAD_STEP:-20s}
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/raft-rules.yml:/etc/prometheus/raft-rules.yml:ro
+  grafana:
+    image: grafana/grafana:12.3.0
+    depends_on: [prometheus]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/oracache-mvp.json
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
