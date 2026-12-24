@@ -2,7 +2,7 @@
 
 Запиши ключ в одном регионе, прочитай его в другом и останови лидера под нагрузкой. Нужен Docker с Compose v2 и BuildKit. Go и Make на хосте не нужны.
 
-При первом запуске Docker собирает недостающие образы из закреплённых исходников: [сервер и CLI](https://github.com/OraCache/petruekhin-vibe/commit/7b156b61051dc2124ff01f3d069b714ada0438c1) из [PR #145](https://github.com/OraCache/OraCache/pull/145), [генератор нагрузки](https://github.com/OraCache/loadgen) из отдельного репозитория. Нужен доступ к GitHub, Docker Hub, Go proxy и репозиториям Alpine. Повторный запуск использует локальные образы.
+При первом запуске Docker скачивает готовый образ [генератора нагрузки](https://github.com/OraCache/loadgen) из GHCR без авторизации. [Сервер и CLI](https://github.com/OraCache/petruekhin-vibe/commit/7b156b61051dc2124ff01f3d069b714ada0438c1) пока собираются из закреплённой версии [PR #145](https://github.com/OraCache/OraCache/pull/145). Нужен доступ к GHCR, GitHub, Docker Hub, Go proxy и репозиториям Alpine. Повторный запуск использует локальные образы.
 
 ```sh
 git clone https://github.com/OraCache/playground.git
