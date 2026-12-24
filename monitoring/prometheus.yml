@@ -7,6 +7,12 @@ rule_files:
   - raft-rules.yml
 
 scrape_configs:
+  - job_name: users
+    static_configs:
+      - targets: ["users:8080"]
+  - job_name: social-load
+    static_configs:
+      - targets: ["loadgen:9091"]
   - job_name: cp-api
     static_configs:
       - targets: ["cp-api:9464"]
