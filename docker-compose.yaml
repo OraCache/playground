@@ -1,10 +1,5 @@
-x-source: &source
-  context: https://github.com/OraCache/petruekhin-vibe.git#7b156b61051dc2124ff01f3d069b714ada0438c1
-  dockerfile: Dockerfile.images
-
 x-app: &app
-  image: ghcr.io/oracache/oracache:${ORACACHE_TAG:-sha-7b156b61051dc2124ff01f3d069b714ada0438c1}
-  pull_policy: never
+  image: ghcr.io/oracache/oracache:${ORACACHE_TAG:-sha-3ba4ae4cd27771ff300e01cbfd53b24e9f1e71d3}
 
 x-gateway: &gateway
   <<: *app
@@ -93,9 +88,6 @@ x-b-s1: &b-s1
 services:
   cp-api:
     <<: *app
-    build:
-      <<: *source
-      target: oracache
     entrypoint: [/cp-api]
     command: [--config=/topology.json, "--listen=0.0.0.0:28081", "--metrics-listen=0.0.0.0:9464"]
     volumes:
@@ -149,11 +141,7 @@ services:
     command: [--node-id=b-s1-3, --peer-id=3]
 
   oractl:
-    image: ghcr.io/oracache/oractl:${ORACACHE_TAG:-sha-7b156b61051dc2124ff01f3d069b714ada0438c1}
-    pull_policy: never
-    build:
-      <<: *source
-      target: oractl
+    image: ghcr.io/oracache/oractl:${ORACACHE_TAG:-sha-3ba4ae4cd27771ff300e01cbfd53b24e9f1e71d3}
     depends_on: [api-gateway, api-gateway-b]
     environment:
       ORACACHE_ENDPOINT: ${ORACACHE_ENDPOINT:-api-gateway:28080}
