@@ -1,12 +1,14 @@
 x-app: &app
-  environment: {GOMAXPROCS: "1"}
-  image: ghcr.io/oracache/oracache:${ORACACHE_TAG:-sha-144943c9bf10a7601b43554d84bda8ae50ff4b13}
+  environment: {GOMAXPROCS: "2"}
+  image: ghcr.io/oracache/oracache:sha-8a7c6b512a9428ae01786f90c40c9adc7cd94010
 
 x-gateway: &gateway
   <<: *app
   depends_on: [cp-api]
   entrypoint:
     - /api-gateway
+    - --storage-bidi=true
+    - --storage-bidi-pending=4096
     - --cp-addr=cp-api:28081
     - --listen=0.0.0.0:28080
     - --status-listen=0.0.0.0:9466
@@ -17,6 +19,12 @@ x-a-s0: &a-s0
   depends_on: [cp-api]
   entrypoint:
     - /storage-node
+    - --storage-bidi=true
+    - --read-mode=leader-local
+    - --max-versions=3
+    - --raft-bounded-replication=true
+    - --raft-max-pending=4096
+    - --ttl-buffer-capacity=16384
     - --cp-addr=cp-api:28081
     - --heartbeat-interval=1s
     - --grpc-listen=0.0.0.0:28091
@@ -28,79 +36,20 @@ x-a-s0: &a-s0
     - --peer=1,a-1,a-1:28091,http://a-1:28191/raft
     - --peer=2,a-2,a-2:28091,http://a-2:28191/raft
     - --peer=3,a-3,a-3:28091,http://a-3:28191/raft
-    - --replication-target-region=region-b
-
-x-b-s0: &b-s0
-  <<: *app
-  depends_on: [cp-api]
-  entrypoint:
-    - /storage-node
-    - --cp-addr=cp-api:28081
-    - --heartbeat-interval=1s
-    - --grpc-listen=0.0.0.0:28091
-    - --raft-listen=0.0.0.0:28191
-    - --max-bytes=${ORACACHE_MAX_BYTES:-1073741824}
-    - --region=region-b
-    - --shard-id=0
-    - --group-id=region-b/shard-0/replication-1
-    - --peer=1,b-1,b-1:28091,http://b-1:28191/raft
-    - --peer=2,b-2,b-2:28091,http://b-2:28191/raft
-    - --peer=3,b-3,b-3:28091,http://b-3:28191/raft
-    - --replication-source-region=region-a
-    - --replication-source-group=region-a/shard-0/replication-1
-
-x-a-s1: &a-s1
-  <<: *app
-  depends_on: [cp-api]
-  entrypoint:
-    - /storage-node
-    - --cp-addr=cp-api:28081
-    - --heartbeat-interval=1s
-    - --grpc-listen=0.0.0.0:28091
-    - --raft-listen=0.0.0.0:28191
-    - --max-bytes=${ORACACHE_MAX_BYTES:-1073741824}
-    - --region=region-a
-    - --shard-id=1
-    - --group-id=region-a/shard-1/replication-1
-    - --peer=1,a-s1-1,a-s1-1:28091,http://a-s1-1:28191/raft
-    - --peer=2,a-s1-2,a-s1-2:28091,http://a-s1-2:28191/raft
-    - --peer=3,a-s1-3,a-s1-3:28091,http://a-s1-3:28191/raft
-    - --replication-target-region=region-b
-
-x-b-s1: &b-s1
-  <<: *app
-  depends_on: [cp-api]
-  entrypoint:
-    - /storage-node
-    - --cp-addr=cp-api:28081
-    - --heartbeat-interval=1s
-    - --grpc-listen=0.0.0.0:28091
-    - --raft-listen=0.0.0.0:28191
-    - --max-bytes=${ORACACHE_MAX_BYTES:-1073741824}
-    - --region=region-b
-    - --shard-id=1
-    - --group-id=region-b/shard-1/replication-1
-    - --peer=1,b-s1-1,b-s1-1:28091,http://b-s1-1:28191/raft
-    - --peer=2,b-s1-2,b-s1-2:28091,http://b-s1-2:28191/raft
-    - --peer=3,b-s1-3,b-s1-3:28091,http://b-s1-3:28191/raft
-    - --replication-source-region=region-a
-    - --replication-source-group=region-a/shard-1/replication-1
 
 services:
   cp-api:
     <<: *app
     entrypoint: [/cp-api]
-    command: [--config=/topology.json, "--listen=0.0.0.0:28081", "--metrics-listen=0.0.0.0:9464"]
+    command: [--config=/topology.json, "--listen=0.0.0.0:28081", "--metrics-listen=0.0.0.0:9464", --membership-state=/state/membership.json]
+    tmpfs: ["/state:mode=1777"]
     volumes:
-      - ./config/topology.json:/topology.json:ro
+      - ./config/topology-single.json:/topology.json:ro
 
   api-gateway:
     <<: *gateway
     command: [--region=region-a, --node-id=gw-a]
-  api-gateway-b:
-    <<: *gateway
-    command: [--region=region-b, --node-id=gw-b]
-
+    ports: ["127.0.0.1:28080:28080"]
   a-1:
     <<: *a-s0
     command: [--node-id=a-1, --peer-id=1]
@@ -111,103 +60,43 @@ services:
     <<: *a-s0
     command: [--node-id=a-3, --peer-id=3]
 
-  b-1:
-    <<: *b-s0
-    command: [--node-id=b-1, --peer-id=1]
-  b-2:
-    <<: *b-s0
-    command: [--node-id=b-2, --peer-id=2]
-  b-3:
-    <<: *b-s0
-    command: [--node-id=b-3, --peer-id=3]
-
-  a-s1-1:
-    <<: *a-s1
-    command: [--node-id=a-s1-1, --peer-id=1]
-  a-s1-2:
-    <<: *a-s1
-    command: [--node-id=a-s1-2, --peer-id=2]
-  a-s1-3:
-    <<: *a-s1
-    command: [--node-id=a-s1-3, --peer-id=3]
-
-  b-s1-1:
-    <<: *b-s1
-    command: [--node-id=b-s1-1, --peer-id=1]
-  b-s1-2:
-    <<: *b-s1
-    command: [--node-id=b-s1-2, --peer-id=2]
-  b-s1-3:
-    <<: *b-s1
-    command: [--node-id=b-s1-3, --peer-id=3]
-
   oractl:
-    image: ghcr.io/oracache/oractl:${ORACACHE_TAG:-sha-144943c9bf10a7601b43554d84bda8ae50ff4b13}
-    depends_on: [api-gateway, api-gateway-b]
+    image: ghcr.io/oracache/oractl:sha-8a7c6b512a9428ae01786f90c40c9adc7cd94010
+    depends_on: [api-gateway]
     environment:
       ORACACHE_ENDPOINT: api-gateway:28080
       REGION_A: api-gateway:28080
-      REGION_B: api-gateway-b:28080
     healthcheck:
       test:
         - CMD-SHELL
         - >-
           wget -qO- http://api-gateway:9466/routes |
-          jq -e '[.write_routes["0", "1"].Region] == ["region-a", "region-a"]' &&
-          wget -qO- http://api-gateway-b:9466/routes |
-          jq -e '[.read_routes["0", "1"].Region] == ["region-b", "region-b"]'
+          jq -e '.write_routes["0"].Region == "region-a"'
       interval: 2s
       timeout: 5s
       retries: 60
 
   postgres:
     image: postgres:17-alpine
-    environment:
-      POSTGRES_DB: social
-      POSTGRES_USER: demo
-      POSTGRES_PASSWORD: demo
+    environment: {POSTGRES_USER: demo, POSTGRES_PASSWORD: demo, POSTGRES_DB: social}
+    ports: ["127.0.0.1:15432:5432"]
+    volumes:
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-profiles.sql:ro
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, demo, -d, social]
       interval: 2s
+      timeout: 3s
       retries: 30
 
-  users:
-    image: &workload ghcr.io/oracache/loadgen:${LOADGEN_TAG:-sha-884363f68c2b7aaa412577df560b5ee5905e81a52f942f8f523b4ec10d1633e4}
-    entrypoint: [/users]
-    command: ["-users=${SOCIAL_USERS:-2000}", "-batch-shards=2"]
-    environment:
-      GOMAXPROCS: "2"
-      PGPASSWORD: demo
-      DEMO_DATABASE_URL: host=postgres user=demo dbname=social sslmode=disable pool_max_conns=16
-    depends_on:
-      postgres: {condition: service_healthy}
-    healthcheck:
-      test: [CMD, /users, -health]
-      interval: 3s
-      retries: 20
-
-  loadgen:
-    image: *workload
-    entrypoint: [/social-load]
-    environment: {GOMAXPROCS: "2"}
-    depends_on:
-      oractl: {condition: service_healthy}
-      users: {condition: service_healthy}
-    command:
-      - -url=http://users:8080
-      - -h2c
-      - -users=${SOCIAL_USERS:-2000}
-      - -reads=${SOCIAL_READS:-10000}
-      - -writes=${SOCIAL_WRITES:-500}
-      - -seed=${SOCIAL_SEED:-42}
-      - -distribution=${SOCIAL_DISTRIBUTION:-zipf}
-      - -phase=${SOCIAL_PHASE:-2m}
-      - -mode=${SOCIAL_MODE:-both}
+  pushgateway:
+    image: prom/pushgateway:v1.11.1
+    ports: ["127.0.0.1:9091:9091"]
 
   prometheus:
+    ports: ["127.0.0.1:9090:9090"]
     image: prom/prometheus:v3.5.0
     volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus-single.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/raft-rules.yml:/etc/prometheus/raft-rules.yml:ro
   grafana:
     image: grafana/grafana:12.3.0
@@ -216,7 +105,7 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/social.json
-    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro

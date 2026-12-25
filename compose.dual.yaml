@@ -1,14 +1,14 @@
 x-app: &app
-  environment: {GOMAXPROCS: "${PLAY_PROCS:-2}"}
-  image: ${ORACACHE_IMAGE:-ghcr.io/oracache/oracache:${ORACACHE_TAG:-sha-144943c9bf10a7601b43554d84bda8ae50ff4b13}}
+  environment: {GOMAXPROCS: "2"}
+  image: ghcr.io/oracache/oracache:sha-8a7c6b512a9428ae01786f90c40c9adc7cd94010
 
 x-gateway: &gateway
   <<: *app
   depends_on: [cp-api]
   entrypoint:
     - /api-gateway
-    - --storage-bidi=${PLAY_BIDI:-true}
-    - --storage-bidi-pending=${PLAY_BIDI_PENDING:-4096}
+    - --storage-bidi=true
+    - --storage-bidi-pending=4096
     - --cp-addr=cp-api:28081
     - --listen=0.0.0.0:28080
     - --status-listen=0.0.0.0:9466
@@ -19,9 +19,9 @@ x-b-s0: &b-s0
   depends_on: [cp-api]
   entrypoint:
     - /storage-node
-    - --storage-bidi=${PLAY_BIDI:-true}
-    - --read-mode=${PLAY_READ_MODE:-linearizable}
-    - --max-versions=${PLAY_VERSIONS:-3}
+    - --storage-bidi=true
+    - --read-mode=leader-local
+    - --max-versions=3
     - --raft-bounded-replication=true
     - --raft-max-pending=4096
     - --ttl-buffer-capacity=16384
@@ -49,7 +49,7 @@ services:
   api-gateway-b:
     <<: *gateway
     command: [--region=region-b, --node-id=gw-b]
-    ports: ["127.0.0.1:${GATEWAY_B_PORT:-14981}:28080"]
+    ports: ["127.0.0.1:28082:28080"]
   a-1:
     command: [--node-id=a-1, --peer-id=1, --replication-target-region=region-b]
   a-2:

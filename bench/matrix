@@ -20,19 +20,11 @@ def balanced(topology):
             all([b['shardId'] for b in current.get(r, {}).get('buckets', [])] == target for r in regions))
 
 
-def activate_second_shard(compose):
-    cli = compose + ['exec', '-T', 'oractl', 'oractl', 'shard']
-    groups = [f'--group={region}={region}/shard-1/replication-1' for region in regions]
-    if not args.initial:
-        sp.run(cli + ['add', '1', *groups], check=True, stdout=sp.DEVNULL)
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        topology = json.loads(sp.check_output(cli + ['map']))
-        if balanced(topology) and (not args.initial or (topology.get('initialShards') == 2 and str(topology.get('revision')) == '1')):
-            print('64 + 64 buckets in each region', flush=True)
-            return
-        time.sleep(1)
-    raise SystemExit('bucket migration did not finish in both regions')
+def check_shards(compose):
+    topology = json.loads(sp.check_output(compose + ['exec', '-T', 'oractl', 'oractl', 'shard', 'map']))
+    if not balanced(topology) or topology.get('initialShards') != 2 or str(topology.get('revision')) != '1':
+        raise SystemExit('expected 64 + 64 buckets in each region at bootstrap')
+    print('64 + 64 buckets in each region', flush=True)
 
 
 def load_passed(rows, shape):
@@ -88,15 +80,15 @@ def verify_replicas(compose, nodes):
 
 
 def run(shape):
-    files = ['docker-compose.yaml'] if shape == '2x2' else ['compose.single.yaml']
+    files = ['compose.full.yaml'] if shape == '2x2' else ['docker-compose.yaml']
     if shape == '2x1':
         files.append('compose.dual.yaml')
     name = 'ora-matrix-' + shape
-    base = ['docker', 'compose', '-p', name, '--profile', 'social']
+    base = ['docker', 'compose', '-p', name]
     files_args = [arg for file in files for arg in ('-f', file)]
     services = json.loads(sp.check_output(base + files_args + ['config', '--format', 'json']))['services']
-    image = services['loadgen']['image']
-    for key in ('users', 'postgres', 'loadgen', 'prometheus', 'grafana'):
+    image = 'ghcr.io/oracache/loadgen:sha-884363f68c2b7aaa412577df560b5ee5905e81a52f942f8f523b4ec10d1633e4'
+    for key in ('postgres', 'pushgateway', 'prometheus', 'grafana'):
         del services[key]
     nodes = []
     for key, service in services.items():
@@ -111,8 +103,7 @@ def run(shape):
             flags = ['--storage-bidi=true', '--read-mode=leader-local', '--max-versions=1',
                      '--raft-bounded-replication=true', '--raft-max-pending=4096',
                      '--ttl-buffer-capacity=16384', f'--snapshot-entries={args.snapshot_entries}']
-            if not args.fixed:
-                flags.append(f'--replication-parallelism={args.parallelism}')
+            flags.append(f'--replication-parallelism={args.parallelism}')
         elif entry[0] == '/api-gateway':
             flags = ['--storage-bidi=true', '--storage-bidi-pending=4096']
         else:
@@ -122,21 +113,7 @@ def run(shape):
     if len(nodes) != {'2x2': 12, '2x1': 6, '1x1': 3}[shape]:
         raise SystemExit('unexpected topology')
     print(f'{shape}: {len(nodes)} replicas, snapshot-entries={args.snapshot_entries}', flush=True)
-    with tempfile.TemporaryDirectory(dir=os.getcwd()) as work, tempfile.NamedTemporaryFile(mode='w', suffix='.json') as tmp:
-        if not args.fixed:
-            cp = services['cp-api']
-            mount = cp['volumes'][0]
-            topology = json.loads(Path(mount['source']).read_text())
-            topology['bucket_count'] = 128
-            if args.initial:
-                cp['image'] = args.initial
-                topology['initial_shards'] = 2 if shape == '2x2' else 1
-            path = Path(work) / 'topology.json'
-            path.write_text(json.dumps(topology))
-            path.chmod(0o644)
-            mount['source'] = str(path)
-            cp['command'].append('--membership-state=/state/membership.json')
-            cp['tmpfs'] = ['/state:mode=1777']
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.json') as tmp:
         json.dump({'services': services}, tmp)
         tmp.flush()
         compose = base + ['-f', tmp.name]
@@ -144,8 +121,8 @@ def run(shape):
             raise SystemExit(f'{name} already exists')
         try:
             sp.run(compose + ['up', '--wait', '--wait-timeout', '150', '--no-build'], check=True)
-            if shape == '2x2' and not args.fixed:
-                activate_second_shard(compose)
+            if shape == '2x2':
+                check_shards(compose)
             output = sp.check_output(['docker', 'run', '--rm', '--network', name + '_default', '-e', 'GOMAXPROCS=2',
                     '--entrypoint', '/storage-load', image, '-gateway=api-gateway:28080', '-keys=10000',
                     '-read-rps=10000', '-step=60s', '-timeout=1s', '-inflight=4096', '-catch-up'], text=True)
@@ -158,14 +135,11 @@ def run(shape):
 
 
 if __name__ == '__main__':
-    os.chdir(Path(__file__).resolve().parent)
+    os.chdir(Path(__file__).resolve().parent.parent)
     shapes = ('2x2', '2x1', '1x1')
     parser = argparse.ArgumentParser(description='Регионы × шарды на регион, RF3, без мониторинга и PostgreSQL')
     parser.add_argument('shape', choices=(*shapes, 'all'), nargs='?', default='all')
     parser.add_argument('--snapshot-entries', type=int, default=10000)
-    routing = parser.add_mutually_exclusive_group()
-    routing.add_argument('--fixed', action='store_true', help='Use static routes instead of 128 buckets')
-    routing.add_argument('--initial', metavar='CP_IMAGE', help='Bootstrap all shards directly with a CP image supporting initial_shards')
     parser.add_argument('--parallelism', type=int, choices=range(1, 9), default=8)
     args = parser.parse_args()
     if args.snapshot_entries <= 0:

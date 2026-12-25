@@ -1,6 +1,8 @@
 {
   "revision": 1,
   "partition_count": 1,
+  "bucket_count": 128,
+  "initial_shards": 1,
   "regions": [
     {"id": "region-a", "role": "master"},
     {"id": "region-b", "role": "slave"}

@@ -20,7 +20,7 @@
     {
       "id": 1,
       "title": "Режим сейчас",
-      "description": "Режимы идут по очереди. Синий — напрямую в PostgreSQL, зелёный — через OraCache. Пауза между фазами нужна для сброса данных.",
+      "description": "Синий — напрямую в PostgreSQL (-cache=false), зелёный — через OraCache. После остановки сервиса данные в PostgreSQL остаются.",
       "type": "stat",
       "gridPos": {
         "x": 0,
@@ -240,7 +240,7 @@
     },
     {
       "id": 5,
-      "title": "Чтение профиля · p95 HTTP",
+      "title": "Чтение профиля · p95 сервиса",
       "description": "p95 за 15 с по всем вызовам, включая ошибки. Разрыв линии означает отсутствие наблюдений или смену режима.",
       "type": "timeseries",
       "gridPos": {
@@ -290,7 +290,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(social_duration_seconds_bucket{mode=\"direct\",layer=\"http\",op=\"read\"}[15s]))) >= 0 and on() (max(social_active{mode=\"direct\"}) == 1)",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(social_duration_seconds_bucket{mode=\"direct\",layer=\"service\",op=\"read\"}[15s]))) >= 0 and on() (max(social_active{mode=\"direct\"}) == 1)",
           "legendFormat": "Напрямую",
           "instant": false,
           "range": true,
@@ -298,7 +298,7 @@
         },
         {
           "refId": "B",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(social_duration_seconds_bucket{mode=\"cache\",layer=\"http\",op=\"read\"}[15s]))) >= 0 and on() (max(social_active{mode=\"cache\"}) == 1)",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(social_duration_seconds_bucket{mode=\"cache\",layer=\"service\",op=\"read\"}[15s]))) >= 0 and on() (max(social_active{mode=\"cache\"}) == 1)",
           "legendFormat": "С кэшем",
           "instant": false,
           "range": true,
@@ -320,7 +320,7 @@
     {
       "id": 6,
       "title": "Чтения PostgreSQL в секунду",
-      "description": "Фактические обращения к БД за 15 с, включая ошибки. Сравнивайте при одинаковом потоке чтений HTTP.",
+      "description": "Фактические обращения к БД за 15 с, включая ошибки. Сравнивайте при одинаковом потоке чтений профилей.",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
@@ -630,7 +630,7 @@
     },
     {
       "id": 9,
-      "title": "Запись профиля · p95 HTTP",
+      "title": "Запись профиля · p95 сервиса",
       "description": "p95 за 15 с по всем вызовам, включая ошибки. Разрыв линии означает отсутствие наблюдений или смену режима.",
       "type": "timeseries",
       "gridPos": {
@@ -680,7 +680,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(social_duration_seconds_bucket{mode=\"direct\",layer=\"http\",op=\"write\"}[15s]))) >= 0 and on() (max(social_active{mode=\"direct\"}) == 1)",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(social_duration_seconds_bucket{mode=\"direct\",layer=\"service\",op=\"write\"}[15s]))) >= 0 and on() (max(social_active{mode=\"direct\"}) == 1)",
           "legendFormat": "Напрямую",
           "instant": false,
           "range": true,
@@ -688,7 +688,7 @@
         },
         {
           "refId": "B",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(social_duration_seconds_bucket{mode=\"cache\",layer=\"http\",op=\"write\"}[15s]))) >= 0 and on() (max(social_active{mode=\"cache\"}) == 1)",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(social_duration_seconds_bucket{mode=\"cache\",layer=\"service\",op=\"write\"}[15s]))) >= 0 and on() (max(social_active{mode=\"cache\"}) == 1)",
           "legendFormat": "С кэшем",
           "instant": false,
           "range": true,
@@ -1169,8 +1169,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(social_errors_total{layer=\"http\"}[15s]))",
-          "legendFormat": "HTTP",
+          "expr": "sum(rate(social_errors_total{layer=\"service\"}[15s]))",
+          "legendFormat": "Сервис",
           "instant": false,
           "range": true,
           "interval": "2s"
