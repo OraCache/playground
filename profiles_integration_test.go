@@ -64,8 +64,14 @@ func TestProfileFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	s.cache = pb.NewCacheGatewayClient(conn)
 	s.prefix, s.versions = rand.Text(), make([]atomic.Int64, s.users+1)
+	slow := &slowCache{}
+	s.cache = slow
+	request("GET", "", "postgres", "first")
+	if slow.calls.Load() != 0 {
+		t.Fatal("a timed-out lookup triggered another cache call")
+	}
+	s.cache = pb.NewCacheGatewayClient(conn)
 	listener, err := listen(ctx, db)
 	if err != nil {
 		t.Fatal(err)

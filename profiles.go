@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -10,34 +11,39 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const cacheTimeout = time.Second
+
 type profiles struct {
 	db       *pgxpool.Pool
 	cache    pb.CacheGatewayClient // nil: use PostgreSQL directly
 	users    int
 	prefix   string
 	versions []atomic.Int64
+	filling  sync.Map
 }
 
 func (s *profiles) get(ctx context.Context, id int) (data []byte, source string, err error) {
 	begin := time.Now()
 	defer func() { observe("service", "read", begin, err != nil) }()
+	miss := false
 	if s.cache != nil {
 		key := s.key(id, s.versions[id].Load())
 		start := time.Now()
-		req, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		req, cancel := context.WithTimeout(ctx, cacheTimeout)
 		hit, err := s.cache.Get(req, &pb.GetRequest{Key: key})
 		cancel()
 		observeGet(start, hit.GetStatus())
 		if err == nil && hit.Status == pb.GetStatus_GET_STATUS_HIT {
 			return hit.Data, "cache", nil
 		}
+		miss = err == nil && hit.Status == pb.GetStatus_GET_STATUS_MISS
 	}
 
 	var version int64
 	start := time.Now()
 	err = s.db.QueryRow(ctx, `SELECT row_to_json(p), version FROM profiles p WHERE id=$1`, id).Scan(&data, &version)
 	observe("postgres", "read", start, err != nil)
-	if err == nil && s.cache != nil {
+	if err == nil && miss {
 		s.put(ctx, id, version, data, "fill")
 	}
 	return data, "postgres", err
@@ -61,10 +67,18 @@ func (s *profiles) put(ctx context.Context, id int, version int64, data []byte, 
 	if version != s.versions[id].Load() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	key := s.key(id, version)
+	// Concurrent misses for one hot key need only one Raft write.
+	if reason == "fill" {
+		if _, busy := s.filling.LoadOrStore(key, true); busy {
+			return
+		}
+		defer s.filling.Delete(key)
+	}
+	ctx, cancel := context.WithTimeout(ctx, cacheTimeout)
 	defer cancel()
 	start := time.Now()
-	res, err := s.cache.Put(ctx, &pb.PutRequest{Key: s.key(id, version), Data: data})
+	res, err := s.cache.Put(ctx, &pb.PutRequest{Key: key, Data: data})
 	ok := err == nil && res.Status == pb.PutStatus_PUT_STATUS_OK
 	observe("oracache", "write", start, !ok)
 	if ok {

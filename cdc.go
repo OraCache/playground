@@ -44,7 +44,7 @@ func (s *profiles) invalidate(ctx context.Context, conn *pgx.Conn) error {
 		slots <- struct{}{}
 		deletes.Go(func() {
 			defer func() { <-slots }()
-			req, cancel := context.WithTimeout(context.WithoutCancel(ctx), 250*time.Millisecond)
+			req, cancel := context.WithTimeout(context.WithoutCancel(ctx), cacheTimeout)
 			defer cancel()
 			start := time.Now()
 			res, err := s.cache.Delete(req, &pb.DeleteRequest{Key: s.key(id, version-1)})
