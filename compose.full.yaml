@@ -1,6 +1,7 @@
 x-app: &app
   environment: {GOMAXPROCS: "2"}
-  image: ghcr.io/oracache/oracache:sha-8a7c6b512a9428ae01786f90c40c9adc7cd94010
+  image: oracache:source-version25
+  pull_policy: never
 
 x-gateway: &gateway
   <<: *app
@@ -162,7 +163,8 @@ services:
     command: [--node-id=b-s1-3, --peer-id=3]
 
   oractl:
-    image: ghcr.io/oracache/oractl:sha-8a7c6b512a9428ae01786f90c40c9adc7cd94010
+    image: oractl:source-version25
+    pull_policy: never
     depends_on: [api-gateway, api-gateway-b]
     environment:
       ORACACHE_ENDPOINT: api-gateway:28080

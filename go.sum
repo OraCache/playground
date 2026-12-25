@@ -1,5 +1,5 @@
-github.com/OraCache/oracache v0.0.0-20261225090544-8a7c6b512a94 h1:0gqcUIId3Yo4FXMjteMY5sCf/clDGWZ5XuK/2qYB9ws=
-github.com/OraCache/oracache v0.0.0-20261225090544-8a7c6b512a94/go.mod h1:lWKoMJ3rKH8knD+gTZMFPVmljs29vVFpbeA/uvC06sM=
+github.com/OraCache/petruekhin-vibe v0.0.0-20261225103208-b24e0910eab9 h1:B/i/neDiqzrDWgQ1MCHwV7/+hWDqRmE0F0lv98FwbdQ=
+github.com/OraCache/petruekhin-vibe v0.0.0-20261225103208-b24e0910eab9/go.mod h1:lWKoMJ3rKH8knD+gTZMFPVmljs29vVFpbeA/uvC06sM=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=

@@ -67,11 +67,11 @@ func report(ctx context.Context, reads, writes int) {
 			failures.WithLabelValues(mode, layer, op)
 		}
 	}
-	failures.WithLabelValues(mode, "oracache", "delete")
+	failures.WithLabelValues(mode, "oracache", "cas")
 	for _, result := range []string{"hit", "miss", "error"} {
 		gets.WithLabelValues(result)
 	}
-	for _, reason := range []string{"fill", "update"} {
+	for _, reason := range []string{"fill", "update", "cdc"} {
 		puts.WithLabelValues(reason)
 	}
 	p := push.New("http://127.0.0.1:9091", "profiles").Gatherer(registry).Client(&http.Client{Timeout: time.Second})
@@ -96,7 +96,10 @@ func report(ctx context.Context, reads, writes int) {
 				fmt.Println()
 			}
 			if mode == "cache" {
-				fmt.Printf("hit=%d miss=%d get_error=%d put_update=%d put_fill=%d put_error=%d delete_error=%d\n", count(gets.WithLabelValues("hit")), count(gets.WithLabelValues("miss")), count(gets.WithLabelValues("error")), count(puts.WithLabelValues("update")), count(puts.WithLabelValues("fill")), count(failures.WithLabelValues(mode, "oracache", "write")), count(failures.WithLabelValues(mode, "oracache", "delete")))
+				fmt.Printf("hit=%d miss=%d get_error=%d put_update=%d put_fill=%d put_cdc=%d put_error=%d cas_get_error=%d\n",
+					count(gets.WithLabelValues("hit")), count(gets.WithLabelValues("miss")), count(gets.WithLabelValues("error")),
+					count(puts.WithLabelValues("update")), count(puts.WithLabelValues("fill")), count(puts.WithLabelValues("cdc")),
+					count(failures.WithLabelValues(mode, "oracache", "write")), count(failures.WithLabelValues(mode, "oracache", "cas")))
 			}
 			return
 		}

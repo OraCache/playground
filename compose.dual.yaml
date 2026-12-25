@@ -1,6 +1,7 @@
 x-app: &app
   environment: {GOMAXPROCS: "2"}
-  image: ghcr.io/oracache/oracache:sha-8a7c6b512a9428ae01786f90c40c9adc7cd94010
+  image: oracache:source-version25
+  pull_policy: never
 
 x-gateway: &gateway
   <<: *app

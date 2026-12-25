@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,7 +63,7 @@ func TestProfileFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	s.prefix, s.versions = rand.Text(), make([]atomic.Int64, s.users+1)
+	s.prefix, s.state = rand.Text(), make([]profileState, s.users+1)
 	slow := &slowCache{}
 	s.cache = slow
 	request("GET", "", "postgres", "first")
@@ -77,29 +76,39 @@ func TestProfileFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Release()
-	done := make(chan error, 1)
-	go func() { done <- s.invalidate(ctx, listener.Conn()) }()
-	defer func() { cancel(); <-done }()
+	key := &pb.GetRequest{Key: "profile:" + s.prefix + ":1000001"}
+	cached := func() *pb.GetResponse {
+		t.Helper()
+		got, err := s.cache.Get(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	miss := cached()
 	first := request("GET", "", "postgres", "first")
 	request("GET", "", "cache", "first")
 	second := request("PUT", `{"bio":"second"}`, "postgres", "second")
-	s.put(ctx, 1000001, first, []byte(`{"bio":"late"}`), "fill")
+	hit := cached()
+	if second != first+1 || hit.Version == nil || *hit.Version != second {
+		t.Fatalf("after PUT: %v", hit)
+	}
+	s.put(ctx, 1000001, first, []byte(`{"bio":"late"}`), "fill", miss)
 	request("GET", "", "cache", "second")
+	done := make(chan error, 1)
+	go func() { done <- s.watch(ctx, listener.Conn()) }()
+	defer func() { cancel(); <-done }()
 	if _, err = db.Exec(ctx, `UPDATE profiles SET bio='outside' WHERE id=1000001`); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []int64{first, second} {
-		for {
-			resp, err := s.cache.Get(ctx, &pb.GetRequest{Key: s.key(1000001, v)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if resp.Status == pb.GetStatus_GET_STATUS_MISS {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+	// Poll the Gateway directly: an HTTP GET could hide a missed notification by filling the cache.
+	for cached().GetVersion() != second+1 {
+		time.Sleep(10 * time.Millisecond)
 	}
-	request("GET", "", "postgres", "outside")
 	request("GET", "", "cache", "outside")
+	outside := cached()
+	s.put(ctx, 1000001, second+1, outside.Data, "cdc", outside)
+	if cached().LatestRev != outside.LatestRev {
+		t.Fatal("duplicate CDC caused another revision")
+	}
 }

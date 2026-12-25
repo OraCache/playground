@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -14,39 +13,40 @@ import (
 const cacheTimeout = time.Second
 
 type profiles struct {
-	db       *pgxpool.Pool
-	cache    pb.CacheGatewayClient // nil: use PostgreSQL directly
-	users    int
-	prefix   string
-	versions []atomic.Int64
-	filling  sync.Map
+	db     *pgxpool.Pool
+	cache  pb.CacheGatewayClient // nil: use PostgreSQL directly
+	users  int
+	prefix string
+	state  []profileState
+}
+
+type profileState struct {
+	version atomic.Int64 // highest known DB version, even if the cache write failed
+	filling atomic.Bool
 }
 
 func (s *profiles) get(ctx context.Context, id int) (data []byte, source string, err error) {
 	begin := time.Now()
 	defer func() { observe("service", "read", begin, err != nil) }()
-	miss := false
+	var current *pb.GetResponse
 	if s.cache != nil {
-		key := s.key(id, s.versions[id].Load())
-		start := time.Now()
-		req, cancel := context.WithTimeout(ctx, cacheTimeout)
-		hit, err := s.cache.Get(req, &pb.GetRequest{Key: key})
-		cancel()
-		observeGet(start, hit.GetStatus())
-		if err == nil && hit.Status == pb.GetStatus_GET_STATUS_HIT {
-			return hit.Data, "cache", nil
+		current = s.lookup(ctx, id, "read")
+		if current.GetStatus() == pb.GetStatus_GET_STATUS_HIT {
+			return current.Data, "cache", nil
 		}
-		miss = err == nil && hit.Status == pb.GetStatus_GET_STATUS_MISS
 	}
+	data, version, err := s.readDB(ctx, id)
+	if err == nil && current != nil {
+		s.put(ctx, id, version, data, "fill", current)
+	}
+	return data, "postgres", err
+}
 
-	var version int64
+func (s *profiles) readDB(ctx context.Context, id int) (data []byte, version int64, err error) {
 	start := time.Now()
 	err = s.db.QueryRow(ctx, `SELECT row_to_json(p), version FROM profiles p WHERE id=$1`, id).Scan(&data, &version)
 	observe("postgres", "read", start, err != nil)
-	if err == nil && miss {
-		s.put(ctx, id, version, data, "fill")
-	}
-	return data, "postgres", err
+	return data, version, err
 }
 
 func (s *profiles) update(ctx context.Context, id int, bio string) (data []byte, err error) {
@@ -57,42 +57,70 @@ func (s *profiles) update(ctx context.Context, id int, bio string) (data []byte,
 	err = s.db.QueryRow(ctx, `UPDATE profiles p SET bio=$2 WHERE id=$1 RETURNING row_to_json(p), version`, id, bio).Scan(&data, &version)
 	observe("postgres", "write", start, err != nil)
 	if err == nil && s.cache != nil {
-		s.put(ctx, id, version, data, "update")
+		s.put(ctx, id, version, data, "update", nil)
 	}
 	return data, err
 }
 
-func (s *profiles) put(ctx context.Context, id int, version int64, data []byte, reason string) {
-	s.advance(id, version)
-	if version != s.versions[id].Load() {
-		return
-	}
-	key := s.key(id, version)
-	// Concurrent misses for one hot key need only one Raft write.
-	if reason == "fill" {
-		if _, busy := s.filling.LoadOrStore(key, true); busy {
-			return
-		}
-		defer s.filling.Delete(key)
-	}
+func (s *profiles) key(id int) string {
+	return fmt.Sprintf("profile:%s:%d", s.prefix, id)
+}
+
+func (s *profiles) lookup(ctx context.Context, id int, op string) *pb.GetResponse {
 	ctx, cancel := context.WithTimeout(ctx, cacheTimeout)
 	defer cancel()
 	start := time.Now()
-	res, err := s.cache.Put(ctx, &pb.PutRequest{Key: key, Data: data})
-	ok := err == nil && res.Status == pb.PutStatus_PUT_STATUS_OK
-	observe("oracache", "write", start, !ok)
-	if ok {
-		puts.WithLabelValues(reason).Inc()
+	res, err := s.cache.Get(ctx, &pb.GetRequest{Key: s.key(id)})
+	if err != nil || (res.GetStatus() != pb.GetStatus_GET_STATUS_HIT && res.GetStatus() != pb.GetStatus_GET_STATUS_MISS) {
+		res = nil
+	}
+	if op == "read" {
+		if res.GetStatus() == pb.GetStatus_GET_STATUS_HIT && res.GetVersion() < s.state[id].version.Load() {
+			res = &pb.GetResponse{Status: pb.GetStatus_GET_STATUS_MISS, LatestRev: res.LatestRev}
+		}
+		observeGet(start, res.GetStatus())
+	} else {
+		observe("oracache", op, start, res == nil)
+	}
+	return res
+}
+
+func (s *profiles) put(ctx context.Context, id int, version int64, data []byte, reason string, current *pb.GetResponse) {
+	s.advance(id, version)
+	key := s.key(id)
+	// Concurrent misses for one hot key need only one Raft write.
+	if reason == "fill" {
+		if s.state[id].filling.Swap(true) {
+			return
+		}
+		defer s.state[id].filling.Store(false)
+	}
+	ctx, cancel := context.WithTimeout(ctx, cacheTimeout)
+	defer cancel()
+	const maxAttempts = 3
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if current == nil || attempt > 1 {
+			current = s.lookup(ctx, id, "cas")
+		}
+		if current == nil || version < s.state[id].version.Load() || (current.Version != nil && *current.Version >= version) {
+			return
+		}
+		start := time.Now()
+		res, err := s.cache.Put(ctx, &pb.PutRequest{Key: key, Data: data, Version: &version, ExpectedRev: &current.LatestRev})
+		retry := err == nil && res.GetStatus() == pb.PutStatus_PUT_STATUS_CONFLICT && attempt < maxAttempts
+		ok := err == nil && res.GetStatus() == pb.PutStatus_PUT_STATUS_OK
+		observe("oracache", "write", start, !ok && !retry)
+		if ok {
+			puts.WithLabelValues(reason).Inc()
+		}
+		if !retry {
+			return
+		}
 	}
 }
 
-// A late SELECT can only fill its own version, never overwrite a newer profile.
-func (s *profiles) key(id int, version int64) string {
-	return fmt.Sprintf("profile:%s:%d:%d", s.prefix, id, version)
-}
-
 func (s *profiles) advance(id int, version int64) {
-	current := &s.versions[id]
+	current := &s.state[id].version
 	for old := current.Load(); old < version; old = current.Load() {
 		if current.CompareAndSwap(old, version) {
 			return

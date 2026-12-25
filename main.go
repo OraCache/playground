@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -75,13 +74,13 @@ func run(parent context.Context, load loadConfig) error {
 		}
 		defer conn.Close()
 		s.cache = pb.NewCacheGatewayClient(conn)
-		s.prefix, s.versions = rand.Text(), make([]atomic.Int64, load.users+1)
+		s.prefix, s.state = rand.Text(), make([]profileState, load.users+1)
 		listener, err := listen(ctx, db)
 		if err != nil {
 			return err
 		}
 		defer listener.Release()
-		tasks.Go(func() { cancel(s.invalidate(ctx, listener.Conn())) })
+		tasks.Go(func() { cancel(s.watch(ctx, listener.Conn())) })
 	}
 	server := &http.Server{Handler: s.routes(), ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
 	tasks.Go(func() {
