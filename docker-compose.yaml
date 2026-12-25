@@ -145,7 +145,7 @@ services:
     image: ghcr.io/oracache/oractl:${ORACACHE_TAG:-sha-144943c9bf10a7601b43554d84bda8ae50ff4b13}
     depends_on: [api-gateway, api-gateway-b]
     environment:
-      ORACACHE_ENDPOINT: ${ORACACHE_ENDPOINT:-api-gateway:28080}
+      ORACACHE_ENDPOINT: api-gateway:28080
       REGION_A: api-gateway:28080
       REGION_B: api-gateway-b:28080
     healthcheck:

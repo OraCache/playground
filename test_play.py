@@ -17,6 +17,13 @@ def config(preset, *args, **env):
 
 
 class Playground(unittest.TestCase):
+    def test_cli_ignores_host_endpoint(self):
+        for preset in ('single', 'dual'):
+            result = config(preset, ORACACHE_ENDPOINT='outside.invalid:9999')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            env = json.loads(result.stdout)['services']['oractl']['environment']
+            self.assertEqual(env['ORACACHE_ENDPOINT'], 'api-gateway:28080')
+
     def bench(self, preset, current, error=None):
         path = Path(__file__).with_name('play').resolve()
         compose = ['docker', 'compose', '--env-file', f'presets/{preset}.env',
