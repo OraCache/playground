@@ -3,26 +3,47 @@ package main
 import (
 	"context"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	pb "github.com/OraCache/oracache/gen/gateway/v1"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const cacheTimeout = time.Second
 
 type profiles struct {
-	db     *pgxpool.Pool
-	cache  pb.CacheGatewayClient // nil: use PostgreSQL directly
-	users  int
-	prefix string
-	state  []profileState
+	db        *pgxpool.Pool
+	cache     pb.CacheGatewayClient // nil: use PostgreSQL directly
+	users     int
+	prefix    string
+	state     []profileState
+	localPIDs sync.Map // PostgreSQL backends owned by this service instance
 }
 
 type profileState struct {
 	version atomic.Int64 // highest known DB version, even if the cache write failed
 	filling atomic.Bool
+}
+
+func newProfiles(ctx context.Context, users int) (*profiles, error) {
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	s := &profiles{users: users}
+	cfg.AfterConnect = func(_ context.Context, c *pgx.Conn) error {
+		s.localPIDs.Store(c.PgConn().PID(), struct{}{})
+		return nil
+	}
+	cfg.BeforeClose = func(c *pgx.Conn) { s.localPIDs.Delete(c.PgConn().PID()) }
+	s.db, err = pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 func (s *profiles) get(ctx context.Context, id int) (data []byte, source string, err error) {

@@ -40,6 +40,10 @@ func (s *profiles) watch(ctx context.Context, conn *pgx.Conn) error {
 			continue
 		}
 		s.advance(id, version)
+		// NOTIFY may beat UPDATE ... RETURNING. Remember the version, but let update publish the row.
+		if _, local := s.localPIDs.Load(n.PID); local {
+			continue
+		}
 		slots <- struct{}{}
 		updates.Go(func() {
 			defer func() { <-slots }()

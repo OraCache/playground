@@ -13,6 +13,8 @@ import (
 
 	pb "github.com/OraCache/oracache/gen/gateway/v1"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -20,10 +22,11 @@ import (
 func TestProfileFlow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	db, err := pgxpool.New(ctx, databaseURL)
+	s, err := newProfiles(ctx, 1000001)
 	if err != nil {
 		t.Fatal(err)
 	}
+	db := s.db
 	defer db.Close()
 	// Use a dedicated test profile, never edit an existing one.
 	if _, err = db.Exec(ctx, `INSERT INTO profiles(id,name) VALUES(1000001,'integration')`); err != nil {
@@ -41,7 +44,6 @@ func TestProfileFlow(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "profile id is immutable") {
 		t.Fatalf("expected immutable profile id, got %v", err)
 	}
-	s := &profiles{db: db, users: 1000001}
 	h := s.routes()
 	request := func(method, body, source, bio string) int64 {
 		t.Helper()
@@ -95,10 +97,30 @@ func TestProfileFlow(t *testing.T) {
 	}
 	s.put(ctx, 1000001, first, []byte(`{"bio":"late"}`), "fill", miss)
 	request("GET", "", "cache", "second")
+	// Both notifications reach the listener. Only the external edit needs a CAS lookup.
+	casReads := func() uint64 {
+		var m dto.Metric
+		if err := latency.WithLabelValues(mode, "oracache", "cas").(prometheus.Metric).Write(&m); err != nil {
+			t.Fatal(err)
+		}
+		return m.GetHistogram().GetSampleCount()
+	}
+	before := casReads()
 	done := make(chan error, 1)
 	go func() { done <- s.watch(ctx, listener.Conn()) }()
-	defer func() { cancel(); <-done }()
-	if _, err = db.Exec(ctx, `UPDATE profiles SET bio='outside' WHERE id=1000001`); err != nil {
+	defer func() {
+		cancel()
+		<-done
+		if got := casReads() - before; got != 1 {
+			t.Errorf("CDC made %d CAS lookups, want only one for the external edit", got)
+		}
+	}()
+	external, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer external.Close()
+	if _, err = external.Exec(ctx, `UPDATE profiles SET bio='outside' WHERE id=1000001`); err != nil {
 		t.Fatal(err)
 	}
 	// Poll the Gateway directly: an HTTP GET could hide a missed notification by filling the cache.

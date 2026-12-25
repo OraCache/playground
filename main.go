@@ -16,7 +16,6 @@ import (
 	"time"
 
 	pb "github.com/OraCache/oracache/gen/gateway/v1"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -54,16 +53,15 @@ func run(parent context.Context, load loadConfig) error {
 		return err
 	}
 	defer ln.Close()
-	db, err := pgxpool.New(parent, databaseURL)
+	s, err := newProfiles(parent, load.users)
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	_, err = db.Exec(parent, `INSERT INTO profiles(id,name) SELECT id, 'user-' || id FROM generate_series(1,$1::int) id ON CONFLICT DO NOTHING`, load.users)
+	defer s.db.Close()
+	_, err = s.db.Exec(parent, `INSERT INTO profiles(id,name) SELECT id, 'user-' || id FROM generate_series(1,$1::int) id ON CONFLICT DO NOTHING`, load.users)
 	if err != nil {
 		return fmt.Errorf("PostgreSQL: %w (run docker compose up -d --wait)", err)
 	}
-	s := &profiles{db: db, users: load.users}
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	var tasks sync.WaitGroup
@@ -75,7 +73,7 @@ func run(parent context.Context, load loadConfig) error {
 		defer conn.Close()
 		s.cache = pb.NewCacheGatewayClient(conn)
 		s.prefix, s.state = rand.Text(), make([]profileState, load.users+1)
-		listener, err := listen(ctx, db)
+		listener, err := listen(ctx, s.db)
 		if err != nil {
 			return err
 		}
