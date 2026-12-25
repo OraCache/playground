@@ -37,6 +37,9 @@ x-a-s0: &a-s0
     - --peer=2,a-2,a-2:28091,http://a-2:28191/raft
     - --peer=3,a-3,a-3:28091,http://a-3:28191/raft
 
+volumes:
+  profiles-data:
+
 services:
   cp-api:
     <<: *app
@@ -81,6 +84,7 @@ services:
     environment: {POSTGRES_USER: demo, POSTGRES_PASSWORD: demo, POSTGRES_DB: social}
     ports: ["127.0.0.1:15432:5432"]
     volumes:
+      - profiles-data:/var/lib/postgresql/data
       - ./schema.sql:/docker-entrypoint-initdb.d/01-profiles.sql:ro
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, demo, -d, social]

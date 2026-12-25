@@ -31,6 +31,17 @@ func TestProfileFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Exec(context.Background(), `DELETE FROM profiles WHERE id=1000001`)
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.Exec(ctx, `UPDATE profiles SET id=1000002 WHERE id=1000001`)
+	if rollbackErr := tx.Rollback(ctx); rollbackErr != nil {
+		t.Fatal(rollbackErr)
+	}
+	if err == nil || !strings.Contains(err.Error(), "profile id is immutable") {
+		t.Fatalf("expected immutable profile id, got %v", err)
+	}
 	s := &profiles{db: db, users: 1000001}
 	h := s.routes()
 	request := func(method, body, source, bio string) int64 {

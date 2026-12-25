@@ -8,6 +8,9 @@ CREATE TABLE profiles (
 -- PostgreSQL delivers NOTIFY only after the transaction commits.
 CREATE FUNCTION profile_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF NEW.id IS DISTINCT FROM OLD.id THEN
+        RAISE EXCEPTION 'profile id is immutable';
+    END IF;
     NEW.version := OLD.version + 1;
     PERFORM pg_notify('profiles', NEW.id || ':' || NEW.version);
     RETURN NEW;

@@ -100,6 +100,9 @@ x-b-s1: &b-s1
     - --replication-source-region=region-a
     - --replication-source-group=region-a/shard-1/replication-1
 
+volumes:
+  profiles-data:
+
 services:
   cp-api:
     <<: *app
@@ -189,6 +192,7 @@ services:
     environment: {POSTGRES_USER: demo, POSTGRES_PASSWORD: demo, POSTGRES_DB: social}
     ports: ["127.0.0.1:15432:5432"]
     volumes:
+      - profiles-data:/var/lib/postgresql/data
       - ./schema.sql:/docker-entrypoint-initdb.d/01-profiles.sql:ro
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, demo, -d, social]
